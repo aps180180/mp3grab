@@ -28,6 +28,7 @@ class Config(BaseSettings):
     @field_validator("default_format")
     @classmethod
     def validate_format(cls, v: str) -> str:
+        v = v.lower()
         if v not in _VALID_FORMATS:
             raise ValueError(f"format must be one of {sorted(_VALID_FORMATS)}")
         return v
