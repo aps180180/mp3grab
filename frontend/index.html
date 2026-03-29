@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>yt-mp3-extractor</title>
+  <style>
+    /* ── Variables ─────────────────────────────────── */
+    :root {
+      --bg: #f5f5f5;
+      --surface: #ffffff;
+      --border: #e0e0e0;
+      --text: #1a1a1a;
+      --text-muted: #666;
+      --accent: #ff0000;
+      --accent-hover: #cc0000;
+      --success: #22c55e;
+      --error: #ef4444;
+      --warning: #f59e0b;
+      --bar-bg: #e5e7eb;
+      --bar-fill: #ff0000;
+      --shadow: 0 1px 3px rgba(0,0,0,.08);
+    }
+    [data-theme="dark"] {
+      --bg: #0f0f0f;
+      --surface: #1a1a1a;
+      --border: #2a2a2a;
+      --text: #f0f0f0;
+      --text-muted: #888;
+      --accent: #ff4444;
+      --accent-hover: #ff6666;
+      --bar-bg: #2a2a2a;
+      --bar-fill: #ff4444;
+      --shadow: 0 1px 3px rgba(0,0,0,.4);
+    }
+
+    /* ── Reset ─────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      transition: background .2s, color .2s;
+    }
+
+    /* ── Header ────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+    header h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: -0.5px;
+    }
+    #theme-btn {
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      padding: 6px 10px;
+      font-size: 1rem;
+      color: var(--text);
+      transition: background .15s;
+    }
+    #theme-btn:hover { background: var(--border); }
+
+    /* ── Main ──────────────────────────────────────── */
+    main { max-width: 760px; margin: 32px auto; padding: 0 16px; }
+
+    /* ── Form card ─────────────────────────────────── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+    .form-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #url-input {
+      flex: 1;
+      min-width: 200px;
+      padding: 10px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: .95rem;
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+      transition: border-color .15s;
+    }
+    #url-input:focus { border-color: var(--accent); }
+    select {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: .9rem;
+      cursor: pointer;
+      outline: none;
+    }
+    #submit-btn {
+      padding: 10px 20px;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: .95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s, opacity .15s;
+      white-space: nowrap;
+    }
+    #submit-btn:hover { background: var(--accent-hover); }
+    #submit-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+    /* ── Queue section ─────────────────────────────── */
+    #queue-section h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      margin-bottom: 12px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      font-size: .8rem;
+    }
+    #queue { display: flex; flex-direction: column; gap: 12px; }
+    .dl-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+    .dl-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 10px;
+      gap: 8px;
+    }
+    .dl-title {
+      font-size: .95rem;
+      font-weight: 500;
+      word-break: break-word;
+      flex: 1;
+    }
+    .dl-badge {
+      font-size: .75rem;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-pending   { background: #fef3c7; color: #92400e; }
+    .badge-downloading { background: #dbeafe; color: #1e40af; }
+    .badge-processing  { background: #ede9fe; color: #6d28d9; }
+    .badge-completed   { background: #dcfce7; color: #166534; }
+    .badge-error       { background: #fee2e2; color: #991b1b; }
+    [data-theme="dark"] .badge-pending    { background: #451a03; color: #fcd34d; }
+    [data-theme="dark"] .badge-downloading{ background: #1e3a5f; color: #93c5fd; }
+    [data-theme="dark"] .badge-processing { background: #2e1065; color: #c4b5fd; }
+    [data-theme="dark"] .badge-completed  { background: #052e16; color: #86efac; }
+    [data-theme="dark"] .badge-error      { background: #450a0a; color: #fca5a5; }
+
+    .dl-bar-wrap {
+      height: 6px;
+      background: var(--bar-bg);
+      border-radius: 3px;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .dl-bar {
+      height: 100%;
+      background: var(--bar-fill);
+      border-radius: 3px;
+      transition: width .3s ease;
+    }
+    .dl-meta {
+      font-size: .8rem;
+      color: var(--text-muted);
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .dl-path {
+      font-size: .8rem;
+      color: var(--success);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+    .dl-error {
+      font-size: .8rem;
+      color: var(--error);
+      margin-top: 4px;
+    }
+    #empty-msg {
+      text-align: center;
+      color: var(--text-muted);
+      padding: 40px 0;
+      font-size: .95rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>&#9654; yt-mp3-extractor</h1>
+    <button id="theme-btn" title="Toggle theme">🌙</button>
+  </header>
+
+  <main>
+    <div class="card">
+      <div class="form-row">
+        <input
+          id="url-input"
+          type="url"
+          placeholder="Cole a URL do YouTube aqui..."
+          autocomplete="off"
+        />
+        <select id="quality-select">
+          <option value="0">Melhor qualidade</option>
+          <option value="320">320 kbps</option>
+          <option value="192" selected>192 kbps</option>
+          <option value="128">128 kbps</option>
+        </select>
+        <select id="format-select">
+          <option value="mp3" selected>MP3</option>
+          <option value="m4a">M4A</option>
+          <option value="ogg">OGG</option>
+          <option value="wav">WAV</option>
+        </select>
+        <button id="submit-btn">Baixar</button>
+      </div>
+    </div>
+
+    <div id="queue-section" style="display:none">
+      <h2>Downloads</h2>
+      <div id="queue"></div>
+    </div>
+    <div id="empty-msg">Nenhum download ainda. Cole uma URL acima!</div>
+  </main>
+
+  <script>
+    // ── Config ──────────────────────────────────────────────────────────────
+    const API = window.__API_BASE__ || 'http://127.0.0.1:8765';
+
+    // ── Theme ───────────────────────────────────────────────────────────────
+    const html = document.documentElement;
+    const themeBtn = document.getElementById('theme-btn');
+
+    function applyTheme(theme) {
+      html.setAttribute('data-theme', theme);
+      themeBtn.textContent = theme === 'dark' ? '☀️' : '🌙';
+      localStorage.setItem('theme', theme);
+    }
+
+    applyTheme(localStorage.getItem('theme') || 'light');
+    themeBtn.addEventListener('click', () =>
+      applyTheme(html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')
+    );
+
+    // ── Queue state ─────────────────────────────────────────────────────────
+    const downloads = {};  // id -> entry
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '';
+      if (bytes < 1024) return bytes + ' B/s';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB/s';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB/s';
+    }
+
+    function formatETA(sec) {
+      if (!sec || sec <= 0) return '';
+      if (sec < 60) return sec + 's';
+      return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+    }
+
+    function badgeClass(status) {
+      return 'dl-badge badge-' + status;
+    }
+
+    function statusLabel(status) {
+      const labels = {
+        pending: 'Aguardando',
+        downloading: 'Baixando',
+        processing: 'Convertendo',
+        completed: 'Concluído',
+        error: 'Erro',
+      };
+      return labels[status] || status;
+    }
+
+    function renderItem(entry) {
+      const el = document.getElementById('dl-' + entry.id);
+      if (!el) return;
+
+      const pct = entry.progress || 0;
+      el.querySelector('.dl-bar').style.width = pct + '%';
+      el.querySelector('.dl-badge').className = badgeClass(entry.status);
+      el.querySelector('.dl-badge').textContent = statusLabel(entry.status);
+
+      const title = entry.title || new URL(entry.url).searchParams.get('v') || entry.url;
+      el.querySelector('.dl-title').textContent = title;
+
+      const meta = el.querySelector('.dl-meta');
+      const parts = [];
+      if (pct > 0 && pct < 100) parts.push(pct.toFixed(1) + '%');
+      if (entry.speed > 0) parts.push(formatBytes(entry.speed));
+      if (entry.eta > 0) parts.push('ETA ' + formatETA(entry.eta));
+      if (entry.format) parts.push(entry.format.toUpperCase());
+      meta.textContent = parts.join(' · ');
+
+      const pathEl = el.querySelector('.dl-path');
+      pathEl.textContent = entry.output_path
+        ? '✓ ' + entry.output_path
+        : '';
+
+      const errEl = el.querySelector('.dl-error');
+      errEl.textContent = entry.error ? '✗ ' + entry.error : '';
+    }
+
+    function createItem(entry) {
+      const div = document.createElement('div');
+      div.className = 'dl-item';
+      div.id = 'dl-' + entry.id;
+      div.innerHTML = `
+        <div class="dl-header">
+          <span class="dl-title"></span>
+          <span class="dl-badge badge-pending">Aguardando</span>
+        </div>
+        <div class="dl-bar-wrap"><div class="dl-bar" style="width:0%"></div></div>
+        <div class="dl-meta"></div>
+        <div class="dl-path"></div>
+        <div class="dl-error"></div>
+      `;
+      div.querySelector('.dl-title').textContent = entry.url;
+      return div;
+    }
+
+    function updateQueue() {
+      const queueEl = document.getElementById('queue');
+      const section = document.getElementById('queue-section');
+      const emptyMsg = document.getElementById('empty-msg');
+      const ids = Object.keys(downloads);
+
+      if (ids.length === 0) {
+        section.style.display = 'none';
+        emptyMsg.style.display = '';
+      } else {
+        section.style.display = '';
+        emptyMsg.style.display = 'none';
+      }
+
+      // Add new items to DOM (prepend newest first)
+      ids.forEach(id => {
+        if (!document.getElementById('dl-' + id)) {
+          queueEl.prepend(createItem(downloads[id]));
+        }
+        renderItem(downloads[id]);
+      });
+    }
+
+    // ── SSE ─────────────────────────────────────────────────────────────────
+    function startSSE(id) {
+      const es = new EventSource(`${API}/api/downloads/${id}/stream`);
+
+      es.onmessage = (evt) => {
+        const data = JSON.parse(evt.data);
+        downloads[id] = data;
+        updateQueue();
+        if (data.status === 'completed' || data.status === 'error') {
+          es.close();
+        }
+      };
+
+      es.onerror = () => {
+        if (downloads[id] && !['completed', 'error'].includes(downloads[id].status)) {
+          downloads[id].status = 'error';
+          downloads[id].error = 'Conexão perdida com o servidor.';
+          updateQueue();
+        }
+        es.close();
+      };
+    }
+
+    // ── Submit ───────────────────────────────────────────────────────────────
+    const submitBtn = document.getElementById('submit-btn');
+    const urlInput = document.getElementById('url-input');
+
+    document.getElementById('submit-btn').addEventListener('click', async () => {
+      const url = urlInput.value.trim();
+      if (!url) { urlInput.focus(); return; }
+
+      const quality = parseInt(document.getElementById('quality-select').value, 10);
+      const format = document.getElementById('format-select').value;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Enviando...';
+
+      try {
+        const res = await fetch(`${API}/api/downloads`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, quality, format }),
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          alert('Erro: ' + (err.detail || res.statusText));
+          return;
+        }
+
+        const result = await res.json();
+        downloads[result.id] = { id: result.id, url, status: 'pending', progress: 0, title: '', format, quality };
+        updateQueue();
+        startSSE(result.id);
+        urlInput.value = '';
+      } catch (err) {
+        alert('Não foi possível conectar ao servidor: ' + err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Baixar';
+      }
+    });
+
+    urlInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') submitBtn.click();
+    });
+  </script>
+</body>
+</html>
