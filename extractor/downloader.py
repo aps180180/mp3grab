@@ -58,6 +58,8 @@ def download_audio(
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
+            if info is None:
+                raise InvalidURLError(url)
             filename = ydl.prepare_filename(info)
             return str(Path(filename).with_suffix(f".{config.default_format}"))
     except yt_dlp.utils.ExtractorError as exc:

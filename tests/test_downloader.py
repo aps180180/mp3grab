@@ -75,6 +75,16 @@ class TestDownloadAudio:
             with pytest.raises(DownloadError):
                 download_audio("https://youtube.com/watch?v=abc", config)
 
+    def test_download_error_with_unsupported_url_raises_invalid_url(self, config: Config) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.side_effect = yt_dlp.utils.DownloadError(
+                "ERROR: Unsupported URL: https://example.com"
+            )
+            with pytest.raises(InvalidURLError):
+                download_audio("https://example.com", config)
+
     def test_generic_exception_raises_extractor_error(self, config: Config) -> None:
         with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
             instance = MagicMock()
