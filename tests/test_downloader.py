@@ -4,7 +4,7 @@ import pytest
 import yt_dlp
 
 from extractor.config import Config
-from extractor.downloader import download_audio
+from extractor.downloader import download_audio, detect_url_type
 from extractor.exceptions import InvalidURLError, DownloadError, ExtractorError
 
 
@@ -125,3 +125,69 @@ class TestDownloadAudio:
             _mock_ydl(MockYDL, out_dir=str(config.output_dir))
             # Should not raise even with no callback
             download_audio("https://youtube.com/watch?v=abc", config, None)
+
+
+class TestDetectUrlType:
+    def test_returns_video_for_single_video(self) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.return_value = {"title": "Test", "id": "abc"}
+            result = detect_url_type("https://youtube.com/watch?v=abc")
+        assert result == {"type": "video"}
+
+    def test_returns_playlist_info_with_entries(self) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.return_value = {
+                "_type": "playlist",
+                "title": "My Playlist",
+                "entries": [
+                    {"url": "https://youtube.com/watch?v=1", "title": "Song 1"},
+                    {"url": "https://youtube.com/watch?v=2", "title": "Song 2"},
+                ],
+            }
+            result = detect_url_type("https://youtube.com/playlist?list=PL123")
+        assert result["type"] == "playlist"
+        assert result["title"] == "My Playlist"
+        assert len(result["entries"]) == 2
+        assert result["entries"][0] == {"url": "https://youtube.com/watch?v=1", "title": "Song 1"}
+
+    def test_playlist_entry_without_url_uses_id(self) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.return_value = {
+                "_type": "playlist",
+                "title": "Playlist",
+                "entries": [{"id": "abc123", "title": "Song"}],
+            }
+            result = detect_url_type("https://youtube.com/playlist?list=PL123")
+        assert result["entries"][0]["url"] == "https://www.youtube.com/watch?v=abc123"
+
+    def test_raises_invalid_url_when_info_is_none(self) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.return_value = None
+            with pytest.raises(InvalidURLError):
+                detect_url_type("bad-url")
+
+    def test_raises_invalid_url_on_extractor_error(self) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.side_effect = yt_dlp.utils.ExtractorError(
+                "Unsupported URL", expected=True
+            )
+            with pytest.raises(InvalidURLError):
+                detect_url_type("bad-url")
+
+    def test_raises_invalid_url_on_download_error(self) -> None:
+        with patch("extractor.downloader.yt_dlp.YoutubeDL") as MockYDL:
+            instance = MagicMock()
+            MockYDL.return_value.__enter__.return_value = instance
+            instance.extract_info.side_effect = yt_dlp.utils.DownloadError("ERROR: bad")
+            with pytest.raises(InvalidURLError):
+                detect_url_type("bad-url")

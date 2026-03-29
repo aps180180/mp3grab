@@ -9,6 +9,55 @@ from .exceptions import DownloadError, ExtractorError, InvalidURLError
 _UNSUPPORTED_PHRASES = ("unsupported url", "unable to extract", "is not a valid url", "no video formats")
 
 
+def detect_url_type(url: str) -> dict:
+    """Return type info for *url* using a single yt-dlp flat-extract call.
+
+    Returns:
+        {"type": "video"} for single videos.
+        {"type": "playlist", "title": str, "entries": [{"url": str, "title": str}]}
+
+    Raises:
+        InvalidURLError: if the URL is invalid or unsupported.
+    """
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": True,
+        "skip_download": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if info is None:
+                raise InvalidURLError(url)
+            if info.get("_type") == "playlist":
+                entries = [
+                    {
+                        "url": (
+                            e.get("url")
+                            or f"https://www.youtube.com/watch?v={e['id']}"
+                        ),
+                        "title": e.get("title", ""),
+                    }
+                    for e in (info.get("entries") or [])
+                    if e
+                ]
+                return {
+                    "type": "playlist",
+                    "title": info.get("title", ""),
+                    "entries": entries,
+                }
+            return {"type": "video"}
+    except yt_dlp.utils.ExtractorError as exc:
+        raise InvalidURLError(url) from exc
+    except yt_dlp.utils.DownloadError as exc:
+        raise InvalidURLError(url) from exc
+    except InvalidURLError:
+        raise
+    except Exception as exc:
+        raise InvalidURLError(url) from exc
+
+
 def download_audio(
     url: str,
     config: Config,
