@@ -5,7 +5,7 @@ echo "==> Setting up yt-mp3-extractor"
 
 python -m venv .venv
 # Activate for the rest of this script
-if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" || "$OSTYPE" == "cygwin" ]]; then
     source .venv/Scripts/activate
 else
     source .venv/bin/activate
@@ -22,7 +22,7 @@ if ! command -v ffmpeg &>/dev/null; then
     echo "  Linux:   sudo apt install ffmpeg"
     echo ""
 else
-    echo "ffmpeg: $(ffmpeg -version 2>&1 | head -1)"
+    echo "ffmpeg: $(ffmpeg -version 2>&1 | head -1)" || true
 fi
 
 mkdir -p downloads data
@@ -34,4 +34,6 @@ fi
 
 echo ""
 echo "==> Setup complete!"
-echo "    Run: python -m desktop.main"
+echo "    Activate: source .venv/bin/activate  (Linux/macOS)"
+echo "              .venv/Scripts/activate      (Windows)"
+echo "    Run:      python -m desktop.main"
