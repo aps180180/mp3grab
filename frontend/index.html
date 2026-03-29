@@ -338,7 +338,7 @@
       div.id = 'dl-' + entry.id;
       div.innerHTML = `
         <div class="dl-header">
-          <span class="dl-title">${entry.url}</span>
+          <span class="dl-title"></span>
           <span class="dl-badge badge-pending">Aguardando</span>
         </div>
         <div class="dl-bar-wrap"><div class="dl-bar" style="width:0%"></div></div>
@@ -346,6 +346,7 @@
         <div class="dl-path"></div>
         <div class="dl-error"></div>
       `;
+      div.querySelector('.dl-title').textContent = entry.url;
       return div;
     }
 
