@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel
 
 
@@ -27,3 +27,12 @@ class DownloadProgress(BaseModel):
     format: str = "mp3"
     quality: int = 192
     created_at: str
+
+
+class PlaylistResult(BaseModel):
+    id: str
+    status: str
+    url: str
+    type: Literal["playlist"]
+    total: int
+    child_ids: list[str]
