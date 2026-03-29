@@ -99,8 +99,6 @@ def _run_download(download_id: str, url: str, quality: int, fmt: str) -> None:
             "progress": 100.0,
             "output_path": output_path,
         })
-    except (InvalidURLError, DownloadError, ExtractorError) as exc:
-        _update(download_id, {"status": "error", "error": str(exc)})
     except Exception as exc:
         _update(download_id, {"status": "error", "error": str(exc)})
 
@@ -118,7 +116,7 @@ def _start_download_thread(download_id: str, url: str, quality: int, fmt: str) -
 
 @router.post("/downloads", response_model=DownloadResult)
 async def start_download(request: DownloadRequest) -> DownloadResult:
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _validate_url, request.url)
     except InvalidURLError:
