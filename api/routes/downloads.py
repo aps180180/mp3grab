@@ -4,20 +4,21 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Union
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
 from extractor.config import Config
-from extractor.downloader import download_audio
-from extractor.exceptions import DownloadError, ExtractorError, InvalidURLError
-from api.schemas import DownloadRequest, DownloadResult
+from extractor.downloader import download_audio, detect_url_type
+from extractor.exceptions import InvalidURLError
+from api.schemas import DownloadRequest, DownloadResult, PlaylistResult
 
 router = APIRouter()
 
 _DATA_FILE = Path("data/downloads.json")
 _lock = threading.Lock()
+_TERMINAL_STATUSES = {"completed", "error", "completed_with_errors"}
 
 
 # ── Store helpers ────────────────────────────────────────────────────────────
@@ -35,47 +36,20 @@ def _save(data: Dict[str, Any]) -> None:
         json.dump(data, fh, indent=2, ensure_ascii=False)
 
 
-def _update(download_id: str, fields: Dict[str, Any]) -> None:
+def _update(entry_id: str, fields: Dict[str, Any]) -> None:
     with _lock:
         data = _load()
-        if download_id in data:
-            data[download_id].update(fields)
+        if entry_id in data:
+            data[entry_id].update(fields)
             _save(data)
 
 
-def _get(download_id: str) -> Optional[Dict[str, Any]]:
+def _get(entry_id: str) -> Any:
     with _lock:
-        return _load().get(download_id)
+        return _load().get(entry_id)
 
 
-# ── URL validation (synchronous, runs in executor) ──────────────────────────
-
-def _validate_url(url: str) -> None:
-    """Raises InvalidURLError if yt-dlp cannot extract info from *url*."""
-    import yt_dlp
-
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "extract_flat": True,
-        "skip_download": True,
-    }
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if info is None:
-                raise InvalidURLError(url)
-    except yt_dlp.utils.ExtractorError as exc:
-        raise InvalidURLError(url) from exc
-    except yt_dlp.utils.DownloadError as exc:
-        raise InvalidURLError(url) from exc
-    except InvalidURLError:
-        raise
-    except Exception as exc:
-        raise InvalidURLError(url) from exc
-
-
-# ── Background download ──────────────────────────────────────────────────────
+# ── Background download (single video) ──────────────────────────────────────
 
 def _run_download(download_id: str, url: str, quality: int, fmt: str) -> None:
     config = Config(default_quality=quality, default_format=fmt)
@@ -112,34 +86,135 @@ def _start_download_thread(download_id: str, url: str, quality: int, fmt: str) -
     thread.start()
 
 
+# ── Background download (playlist) ──────────────────────────────────────────
+
+def _run_playlist_thread(playlist_id: str) -> None:
+    playlist = _get(playlist_id)
+    if not playlist:
+        return
+
+    _update(playlist_id, {"status": "downloading"})
+
+    for child_id in playlist["child_ids"]:
+        child = _get(child_id)
+        if not child:
+            continue
+        _run_download(child_id, child["url"], child["quality"], child["format"])
+        child = _get(child_id)
+        with _lock:
+            data = _load()
+            pl = data[playlist_id]
+            if child and child["status"] == "completed":
+                pl["completed"] = pl.get("completed", 0) + 1
+            else:
+                pl["failed"] = pl.get("failed", 0) + 1
+            _save(data)
+
+    with _lock:
+        data = _load()
+        pl = data[playlist_id]
+        failed = pl.get("failed", 0)
+        total = pl["total"]
+        if failed == total:
+            pl["status"] = "error"
+        elif failed > 0:
+            pl["status"] = "completed_with_errors"
+        else:
+            pl["status"] = "completed"
+        _save(data)
+
+
+def _start_playlist_thread(playlist_id: str) -> None:
+    thread = threading.Thread(
+        target=_run_playlist_thread,
+        args=(playlist_id,),
+        daemon=True,
+    )
+    thread.start()
+
+
 # ── Routes ──────────────────────────────────────────────────────────────────
 
-@router.post("/downloads", response_model=DownloadResult)
-async def start_download(request: DownloadRequest) -> DownloadResult:
+@router.post("/downloads")
+async def start_download(request: DownloadRequest) -> Union[DownloadResult, PlaylistResult]:
     loop = asyncio.get_running_loop()
     try:
-        await loop.run_in_executor(None, _validate_url, request.url)
+        url_info = await loop.run_in_executor(None, detect_url_type, request.url)
     except InvalidURLError:
         raise HTTPException(status_code=422, detail=f"Invalid or unsupported URL: {request.url}")
 
+    now = datetime.now(timezone.utc).isoformat()
+
+    if url_info["type"] == "playlist":
+        playlist_id = str(uuid.uuid4())
+        entries = url_info["entries"]
+        child_ids = [str(uuid.uuid4()) for _ in entries]
+
+        with _lock:
+            data = _load()
+            data[playlist_id] = {
+                "id": playlist_id,
+                "type": "playlist",
+                "url": request.url,
+                "title": url_info.get("title", ""),
+                "total": len(entries),
+                "completed": 0,
+                "failed": 0,
+                "status": "pending",
+                "child_ids": child_ids,
+                "format": request.format,
+                "quality": request.quality,
+                "created_at": now,
+            }
+            for child_id, entry in zip(child_ids, entries):
+                data[child_id] = {
+                    "id": child_id,
+                    "type": "download",
+                    "playlist_id": playlist_id,
+                    "url": entry["url"],
+                    "status": "pending",
+                    "progress": 0.0,
+                    "speed": 0.0,
+                    "eta": 0,
+                    "title": entry.get("title", ""),
+                    "output_path": None,
+                    "error": None,
+                    "format": request.format,
+                    "quality": request.quality,
+                    "created_at": now,
+                }
+            _save(data)
+
+        _start_playlist_thread(playlist_id)
+        return PlaylistResult(
+            id=playlist_id,
+            status="pending",
+            url=request.url,
+            type="playlist",
+            total=len(entries),
+            child_ids=child_ids,
+        )
+
+    # Single video
     download_id = str(uuid.uuid4())
-    entry: Dict[str, Any] = {
-        "id": download_id,
-        "url": request.url,
-        "status": "pending",
-        "progress": 0.0,
-        "speed": 0.0,
-        "eta": 0,
-        "title": "",
-        "output_path": None,
-        "error": None,
-        "format": request.format,
-        "quality": request.quality,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
     with _lock:
         data = _load()
-        data[download_id] = entry
+        data[download_id] = {
+            "id": download_id,
+            "type": "download",
+            "playlist_id": None,
+            "url": request.url,
+            "status": "pending",
+            "progress": 0.0,
+            "speed": 0.0,
+            "eta": 0,
+            "title": "",
+            "output_path": None,
+            "error": None,
+            "format": request.format,
+            "quality": request.quality,
+            "created_at": now,
+        }
         _save(data)
 
     _start_download_thread(download_id, request.url, request.quality, request.format)
@@ -158,7 +233,7 @@ async def stream_progress(download_id: str) -> StreamingResponse:
                 yield f"data: {json.dumps({'error': 'not found'})}\n\n"
                 break
             yield f"data: {json.dumps(entry)}\n\n"
-            if entry["status"] in ("completed", "error"):
+            if entry["status"] in _TERMINAL_STATUSES:
                 break
             await asyncio.sleep(0.5)
 
