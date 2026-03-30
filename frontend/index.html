@@ -213,6 +213,19 @@
       padding: 40px 0;
       font-size: .95rem;
     }
+
+    /* ── Playlist card ─────────────────────────────── */
+    .playlist-card {
+      border-left: 3px solid var(--accent);
+    }
+    .pl-stats {
+      font-size: .8rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+    .pl-errors {
+      color: var(--error);
+    }
   </style>
 </head>
 <body>
@@ -273,7 +286,8 @@
     );
 
     // ── Queue state ─────────────────────────────────────────────────────────
-    const downloads = {};  // id -> entry
+    const downloads = {};   // id -> entry
+    const playlists = {};   // id -> playlist entry
 
     function formatBytes(bytes) {
       if (!bytes || bytes <= 0) return '';
@@ -298,9 +312,67 @@
         downloading: 'Baixando',
         processing: 'Convertendo',
         completed: 'Concluído',
+        completed_with_errors: 'Concluído c/ erros',
         error: 'Erro',
       };
       return labels[status] || status;
+    }
+
+    function createPlaylistItem(entry) {
+      const div = document.createElement('div');
+      div.className = 'dl-item playlist-card';
+      div.id = 'pl-' + entry.id;
+      div.innerHTML = `
+        <div class="dl-header">
+          <span class="dl-title">&#128203; Playlist</span>
+          <span class="dl-badge badge-pending">Aguardando</span>
+        </div>
+        <div class="dl-bar-wrap"><div class="dl-bar" style="width:0%"></div></div>
+        <div class="pl-stats">0 / ${entry.total} baixados</div>
+      `;
+      return div;
+    }
+
+    function renderPlaylistItem(entry) {
+      const el = document.getElementById('pl-' + entry.id);
+      if (!el) return;
+
+      const pct = entry.total > 0 ? (entry.completed / entry.total * 100) : 0;
+      el.querySelector('.dl-bar').style.width = pct + '%';
+      el.querySelector('.dl-badge').className = badgeClass(entry.status);
+      el.querySelector('.dl-badge').textContent = statusLabel(entry.status);
+
+      if (entry.title) {
+        el.querySelector('.dl-title').textContent = '\uD83D\uDCCB ' + entry.title;
+      }
+
+      const statsEl = el.querySelector('.pl-stats');
+      const errCount = entry.failed || 0;
+      if (errCount > 0) {
+        statsEl.innerHTML =
+          `${entry.completed} / ${entry.total} baixados · <span class="pl-errors">${errCount} erro${errCount > 1 ? 's' : ''}</span>`;
+      } else {
+        statsEl.textContent = `${entry.completed} / ${entry.total} baixados`;
+      }
+    }
+
+    function startPlaylistSSE(id) {
+      const es = new EventSource(`${API}/api/downloads/${id}/stream`);
+      es.onmessage = (evt) => {
+        const data = JSON.parse(evt.data);
+        playlists[id] = { ...playlists[id], ...data };
+        updateQueue();
+        if (['completed', 'error', 'completed_with_errors'].includes(data.status)) {
+          es.close();
+        }
+      };
+      es.onerror = () => {
+        if (playlists[id] && !['completed', 'error', 'completed_with_errors'].includes(playlists[id].status)) {
+          playlists[id].status = 'error';
+          updateQueue();
+        }
+        es.close();
+      };
     }
 
     function renderItem(entry) {
@@ -354,18 +426,37 @@
       const queueEl = document.getElementById('queue');
       const section = document.getElementById('queue-section');
       const emptyMsg = document.getElementById('empty-msg');
-      const ids = Object.keys(downloads);
 
-      if (ids.length === 0) {
+      const hasItems = Object.keys(downloads).length > 0 || Object.keys(playlists).length > 0;
+      if (!hasItems) {
         section.style.display = 'none';
         emptyMsg.style.display = '';
-      } else {
-        section.style.display = '';
-        emptyMsg.style.display = 'none';
+        return;
       }
+      section.style.display = '';
+      emptyMsg.style.display = 'none';
 
-      // Add new items to DOM (prepend newest first)
-      ids.forEach(id => {
+      // Render playlist cards + their children
+      Object.keys(playlists).forEach(plId => {
+        if (!document.getElementById('pl-' + plId)) {
+          queueEl.prepend(createPlaylistItem(playlists[plId]));
+        }
+        renderPlaylistItem(playlists[plId]);
+
+        // Insert children right after the playlist card
+        const plEl = document.getElementById('pl-' + plId);
+        (playlists[plId].child_ids || []).forEach(childId => {
+          if (!document.getElementById('dl-' + childId)) {
+            const childEntry = downloads[childId] || { id: childId, url: '', status: 'pending', progress: 0 };
+            plEl.insertAdjacentElement('afterend', createItem(childEntry));
+          }
+          if (downloads[childId]) renderItem(downloads[childId]);
+        });
+      });
+
+      // Render standalone downloads (not part of any playlist)
+      Object.keys(downloads).forEach(id => {
+        if (downloads[id].playlist_id) return;
         if (!document.getElementById('dl-' + id)) {
           queueEl.prepend(createItem(downloads[id]));
         }
@@ -424,9 +515,28 @@
         }
 
         const result = await res.json();
-        downloads[result.id] = { id: result.id, url, status: 'pending', progress: 0, title: '', format, quality };
-        updateQueue();
-        startSSE(result.id);
+
+        if (result.type === 'playlist') {
+          playlists[result.id] = {
+            id: result.id, url, title: '', total: result.total,
+            completed: 0, failed: 0, status: 'pending',
+            child_ids: result.child_ids,
+          };
+          result.child_ids.forEach(childId => {
+            downloads[childId] = {
+              id: childId, url: '', status: 'pending', progress: 0,
+              title: '', format, quality, playlist_id: result.id,
+            };
+            startSSE(childId);
+          });
+          updateQueue();
+          startPlaylistSSE(result.id);
+        } else {
+          downloads[result.id] = { id: result.id, url, status: 'pending', progress: 0, title: '', format, quality };
+          updateQueue();
+          startSSE(result.id);
+        }
+
         urlInput.value = '';
       } catch (err) {
         alert('Não foi possível conectar ao servidor: ' + err.message);
